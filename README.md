@@ -29,12 +29,14 @@
 
 Zero-shot AP (%) on all 202 validation sequences at Level 2 and IoU 0.4 in a 100 × 40 m region. Overall AP pools all three classes into one category. [Reproduce the table](#reproduce-the-waymo-table).
 
-| Class | Paper BEV AP | Release BEV AP | Paper 3D AP | Release 3D AP |
-|---|---:|---:|---:|---:|
-| Vehicle | 49.0 | 51.55 | 44.8 | 47.14 |
-| Pedestrian | 16.8 | 16.44 | 14.1 | 13.76 |
-| Cyclist | 7.6 | 8.73 | 7.4 | 8.46 |
-| **Overall** | **36.3** | **37.42** | **32.3** | **33.20** |
+| Class | Paper BEV AP | Release BEV AP | ViLGOD++ BEV AP | Paper 3D AP | Release 3D AP | ViLGOD++ 3D AP |
+|---|---:|---:|---:|---:|---:|---:|
+| Vehicle | 49.0 | 51.55 | 56.56 | 44.8 | 47.14 | 53.35 |
+| Pedestrian | 16.8 | 16.44 | 35.29 | 14.1 | 13.76 | 32.73 |
+| Cyclist | 7.6 | 8.73 | 20.44 | 7.4 | 8.46 | 20.24 |
+| **Overall** | **36.3** | **37.42** | **49.14** | **32.3** | **33.20** | **46.01** |
+
+**Release** is the default. [ViLGOD++](#vilgod-plus-plus) uses past and future frames. Its refinements were selected on this validation split.
 
 ## 📝 TODO List
 
@@ -189,14 +191,14 @@ Run from `tools/` with all 202 Waymo v1.2 validation sequences prepared under `.
 python run_parallel.py --worker 0:0-3 --end 202 --seed-per-pair \
     --output ../outputs/waymo-release
 
-# Evaluate saved predictions and write the README table
+# Compare the release with the paper
 python evaluate_waymo.py --predictions ../outputs/waymo-release/predictions \
     --output ../outputs/waymo-release/table.md
 ```
 
 Adjust the CPU IDs and GPU index for your machine. Add more `--worker` arguments to run pairs in parallel. The release run reset the random seed to 666 at the start of each consecutive pair. Without `--seed-per-pair`, the launcher seeds each sequence independently, which can change clustering.
 
-The evaluator reads each sequence's `.pkl` and `_indices.pkl` files from one run and checks all 39,987 frames against the validation split. Use `--data-root` for a different Waymo directory. It computes the **Release** columns and includes the published **Paper** values for reference.
+The evaluator reads each sequence's `.pkl` and `_indices.pkl` files for each run and checks all 39,987 frames against the validation split. Use `--data-root` for a different Waymo directory. The published **Paper** values are included for reference. To reproduce all columns, add the [ViLGOD++ run](#vilgod-plus-plus) below.
 
 The table uses ViLGOD’s bundled Waymo evaluator at Level 2 with IoU **0.4** for all three classes. It includes every frame. All box corners must lie within ±50 m longitudinally and ±20 m laterally. BEV uses a common height and elevation. The evaluator computes overall AP in a separate class-agnostic pass over the full split.
 
@@ -204,15 +206,6 @@ The table uses ViLGOD’s bundled Waymo evaluator at Level 2 with IoU **0.4** fo
 ### ViLGOD++ (optional)
 
 Add `--vilgod++` to `run_parallel.py` or `preprocess_data.py` for Waymo. ViLGOD++ ranks boxes by geometry and track support, propagates sizes from the three best moving observations and refines boxes using local ground and LiDAR visibility. It also fills short gaps, recovers missed detections, splits merged clusters and smooths moving trajectories.
-
-The method uses past and future frames. These refinements were selected on the Waymo validation split. AP (%) uses the [same protocol](#reproduce-the-waymo-table) as the release.
-
-| Class | ViLGOD++ BEV AP | ViLGOD++ 3D AP |
-|---|---:|---:|
-| Vehicle | 56.56 | 53.35 |
-| Pedestrian | 35.29 | 32.73 |
-| Cyclist | 20.44 | 20.24 |
-| **Overall** | **49.14** | **46.01** |
 
 ViLGOD++ also needs the Waymo v2.0.1 `lidar_calibration` component for the same sequences. From `tools/`, with authorized Waymo access, run
 
@@ -223,7 +216,10 @@ gcloud storage cp 'gs://waymo_open_dataset_v_2_0_1/validation/lidar_calibration/
 
 python run_parallel.py --vilgod++ --worker 0:0-3 --end 202 --seed-per-pair \
     --output ../outputs/waymo-plus
-python evaluate_waymo.py --predictions ../outputs/waymo-plus/predictions \
+
+# Reproduce the full table using both prediction directories
+python evaluate_waymo.py --predictions ../outputs/waymo-release/predictions \
+    --plus-predictions ../outputs/waymo-plus/predictions \
     --output ../outputs/waymo-plus/table.md
 ```
 

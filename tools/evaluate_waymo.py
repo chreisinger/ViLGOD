@@ -65,12 +65,17 @@ def evaluate(dataset, rows):
     return results
 
 
-def table(results, method='Release'):
-    lines = [f'| Class | Paper BEV AP | {method} BEV AP | Paper 3D AP | {method} 3D AP |',
-             '|---|---:|---:|---:|---:|']
-    for name, (paper_bev, paper_3d) in PAPER.items():
-        bev, ap3d = results[name]
-        cells = [name, f'{paper_bev:.1f}', f'{bev:.2f}', f'{paper_3d:.1f}', f'{ap3d:.2f}']
+def table(results, method='Release', plus=None):
+    columns = {'Paper': PAPER, method: results}
+    if plus is not None:
+        columns['ViLGOD++'] = plus
+    headers = [f'{label} {metric} AP' for metric in ('BEV', '3D') for label in columns]
+    lines = ['| Class | ' + ' | '.join(headers) + ' |', '|---|' + '---:|' * len(headers)]
+    for name in PAPER:
+        cells = [name]
+        for i in (0, 1):
+            for label, scores in columns.items():
+                cells.append(f'{scores[name][i]:.1f}' if label == 'Paper' else f'{scores[name][i]:.2f}')
         if name == 'Overall':
             cells = [f'**{cell}**' for cell in cells]
         lines.append('| ' + ' | '.join(cells) + ' |')
@@ -81,6 +86,7 @@ def main():
     tools = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--predictions', type=Path, required=True, help='Prediction directory for one run')
+    parser.add_argument('--plus-predictions', type=Path, help='Also evaluate a ViLGOD++ run alongside the release')
     parser.add_argument('--data-root', type=Path, default=tools.parent / 'data/waymo')
     parser.add_argument('--output', type=Path, help='Optional Markdown table file')
     args = parser.parse_args()
@@ -89,13 +95,22 @@ def main():
     from src.datasets.waymo_dataset import WaymoDataset
     cfg = OmegaConf.load(tools / 'configs/dataset/waymo_dataset.yaml')
     dataset = WaymoDataset(cfg, CLASSES, training=False, root_path=args.data_root, logger=logging.getLogger(__name__))
-    rows = load_predictions(args.predictions, dataset)
-    print(f'Evaluating {len(rows):,} frames at Level 2, IoU 0.4')
-    methods = {'ViLGOD++' if path.parent.name.endswith('_vilgod_plus_plus') else 'Release'
-               for path in args.predictions.rglob('*_indices.pkl')}
-    if len(methods) != 1:
-        raise ValueError('Select one run. Found both release and ViLGOD++ predictions.')
-    report = table(evaluate(dataset, rows), methods.pop())
+
+    def run(folder, expected=None):
+        rows = load_predictions(folder, dataset)
+        methods = {'ViLGOD++' if path.parent.name.endswith('_vilgod_plus_plus') else 'Release'
+                   for path in folder.rglob('*_indices.pkl')}
+        if len(methods) != 1:
+            raise ValueError('Select one run per directory. Found both release and ViLGOD++ predictions.')
+        method = methods.pop()
+        if expected and method != expected:
+            raise ValueError(f'Expected {expected} predictions in {folder}')
+        print(f'Evaluating {method} on {len(rows):,} frames at Level 2, IoU 0.4')
+        return evaluate(dataset, rows), method
+
+    scores, method = run(args.predictions, 'Release' if args.plus_predictions else None)
+    plus = run(args.plus_predictions, 'ViLGOD++')[0] if args.plus_predictions else None
+    report = table(scores, method, plus)
     print(report)
     if args.output:
         args.output.write_text(report)
