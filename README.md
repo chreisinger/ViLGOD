@@ -16,6 +16,7 @@
 
 ## 🚩News
 
+`[2026-12-28]:` Added [Waymo table reproduction](#reproduce-the-waymo-table) from saved predictions.<br>
 `[2026-12-28]:` Added [parallel inference](#parallel-inference) with per-worker CPU and GPU assignments.<br>
 `[2026-12-28]:` 3.01× CPU speedup from tracking through prediction output on 595 frames. Predictions were identical on all 202 Waymo validation sequences.<br>
 `[2026-12-28]:` Fixed issues in tracking and bounding box fitting. See the [Waymo validation results](#waymo-validation).<br>
@@ -25,7 +26,7 @@
 
 ## Waymo validation
 
-Zero-shot AP (%) on all 202 validation sequences at Level 2 and IoU 0.4 in a 100 × 40 m region. Overall AP pools all three classes into one category.
+Zero-shot AP (%) on all 202 validation sequences at Level 2 and IoU 0.4 in a 100 × 40 m region. Overall AP pools all three classes into one category. [Reproduce the table](#reproduce-the-waymo-table).
 
 | Class | Paper BEV AP | Release BEV AP | Paper 3D AP | Release 3D AP |
 |---|---:|---:|---:|---:|
@@ -163,7 +164,7 @@ python preprocess_data.py preprocessor=argoverse
 On Linux, run from `tools/` with one `--worker GPU:CPUS` per process. Use disjoint logical CPU IDs from `lscpu -e`. GPU indices refer to devices visible through `CUDA_VISIBLE_DEVICES`.
 
 ```bash
-# Split Waymo validation across two GPUs and evaluate the combined predictions
+# Split Waymo validation across two GPUs and report per-class 3D AP and APH
 python run_parallel.py --worker 0:0-3 --worker 1:4-7 \
     --end 202 --output ../outputs/waymo-val --evaluate
 
@@ -174,9 +175,29 @@ python run_parallel.py --worker 0:0,1 --worker 0:2,3 \
 
 Workers split the range `[--start, --end)` into whole sequences. Defaults are `--dataset waymo --split val --start 0`. Use `--split train` for training data. Preview assignments with `--dry-run`.
 
-Choose a new output directory for each run. It contains `predictions/`, `cache/` and worker logs. With `--evaluate`, the first GPU evaluates the full range once all workers succeed. See `evaluation.log` for the Waymo metrics.
+Choose a new output directory for each run. It contains `predictions/`, `cache/` and worker logs. With `--evaluate`, the first GPU evaluates the full range once all workers succeed. See `evaluation.log` for per-class 3D AP and APH at Level 2 and IoU 0.4.
 
 For `--dataset argoverse`, the prepared Argoverse 2 metadata must include frame poses (`pose`) and object track IDs (`annos.obj_ids`). ViLGOD uses the same Waymo evaluation protocol for both datasets.
+
+### Reproduce the Waymo table
+
+Run from `tools/` with all 202 Waymo v1.2 validation sequences prepared under `../data/waymo`. Skip inference if you already have predictions for the full split.
+
+```bash
+# Generate predictions using the release sampling order
+python run_parallel.py --worker 0:0-3 --end 202 --seed-per-pair \
+    --output ../outputs/waymo-release
+
+# Evaluate saved predictions and write the README table
+python evaluate_waymo.py --predictions ../outputs/waymo-release/predictions \
+    --output ../outputs/waymo-release/table.md
+```
+
+Adjust the CPU IDs and GPU index for your machine. Add more `--worker` arguments to run pairs in parallel. The release run reset the random seed to 666 at the start of each consecutive pair. Without `--seed-per-pair`, the launcher seeds each sequence independently, which can change clustering.
+
+The evaluator reads each sequence's `.pkl` and `_indices.pkl` files from one run and checks all 39,987 frames against the validation split. Use `--data-root` for a different Waymo directory. It computes the **Release** columns and includes the published **Paper** values for reference.
+
+The table uses ViLGOD’s bundled Waymo evaluator at Level 2 with IoU **0.4** for all three classes. It includes every frame. All box corners must lie within ±50 m longitudinally and ±20 m laterally. BEV uses a common height and elevation. The evaluator computes overall AP in a separate class-agnostic pass over the full split.
 
 ## 📖 Citation
 

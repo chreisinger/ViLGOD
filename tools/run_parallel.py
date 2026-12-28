@@ -32,13 +32,19 @@ def main():
     parser.add_argument('--split', choices=['train', 'val'], default='val')
     parser.add_argument('--start', type=int, default=0)
     parser.add_argument('--end', type=int, required=True, help='Exclusive end sequence index')
+    parser.add_argument('--seed-per-pair', action='store_true',
+                        help='Reproduce the release sampling by restarting the seed every two sequences')
     parser.add_argument('--output', type=Path, required=True, help='New directory for this run')
     parser.add_argument('--evaluate', action='store_true', help='Evaluate all predictions together on the first GPU')
     parser.add_argument('--dry-run', action='store_true', help='Show assignments without starting inference')
     args = parser.parse_args()
     count = len(args.worker)
-    if args.start < 0 or args.end - args.start < count:
-        parser.error('Choose a nonnegative range with at least one sequence per worker.')
+    unit = 2 if args.seed_per_pair else 1
+    if args.start % unit or args.end % unit:
+        parser.error('--seed-per-pair requires even start and end indices.')
+    units = (args.end - args.start) // unit
+    if args.start < 0 or units < count:
+        parser.error(f'Choose a nonnegative range with at least {unit} sequence(s) per worker.')
 
     visible = os.environ.get('CUDA_VISIBLE_DEVICES')
     used = set()
@@ -78,6 +84,7 @@ def main():
             env[key] = str(len(cpus))
         cmd = ['taskset', '-c', cpu_list, sys.executable, '-u', 'preprocess_data.py',
                f'preprocessor={args.dataset}', f'split={args.split}', f'+parallel_mode={mode}',
+               f'+seed_per_pair={args.seed_per_pair}',
                f'start_sequence={start}', f'end_sequence={end}', 'results_folder=predictions',
                'paths.results=' + json.dumps(str(output)),
                'paths.sequence_data=' + json.dumps(str(output / 'cache')),
@@ -100,8 +107,8 @@ def main():
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         for i, worker in enumerate(workers):
-            start = args.start + i * (args.end - args.start) // count
-            end = args.start + (i + 1) * (args.end - args.start) // count
+            start = args.start + unit * (i * units // count)
+            end = args.start + unit * ((i + 1) * units // count)
             launch(f'worker-{i}', worker, start, end, 'infer')
         wait()
         if args.evaluate:

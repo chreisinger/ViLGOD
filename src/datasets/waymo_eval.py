@@ -180,7 +180,9 @@ class OpenPCDetWaymoDetectionMetricsEstimator(tf.test.TestCase):
         )
 
     def eval_value_ops(self, sess, graph, metrics):
-        return {item[0]: sess.run([item[1][0]]) for item in metrics.items()}
+        # Fetch all class scores together so the Waymo matching op runs once.
+        values = sess.run({key: ops[0] for key, ops in metrics.items()})
+        return {key: [value] for key, value in values.items()}
 
     def mask_by_distance(self, distance_thresh, boxes_3d, *args):
         mask = np.linalg.norm(boxes_3d[:, 0:2], axis=1) < distance_thresh + 0.5
@@ -213,7 +215,7 @@ class OpenPCDetWaymoDetectionMetricsEstimator(tf.test.TestCase):
         print('Number: (pd, %d) VS. (gt, %d)' % (len(pd_boxes3d), len(gt_boxes3d)))
         print('Level 1: %d, Level2: %d)' % ((gt_difficulty == 1).sum(), (gt_difficulty == 2).sum()))
 
-        if pd_score.max() > 1:
+        if pd_score.size and pd_score.max() > 1:
             # assert pd_score.max() <= 1.0, 'Waymo evaluation only supports normalized scores'
             pd_score = 1 / (1 + np.exp(-pd_score))
             print('Warning: Waymo evaluation only supports normalized scores')

@@ -97,8 +97,11 @@ def main(cfg : DictConfig) -> None:
             continue
 
         if mode == 'infer' and cfg.random_seed:
-            # Keep each sequence's seed independent of worker count.
-            common_utils.set_random_seed(cfg.random_seed + index)
+            # The release processed consecutive pairs in fresh processes.
+            if not cfg.get('seed_per_pair', False):
+                common_utils.set_random_seed(cfg.random_seed + index)
+            elif index % 2 == 0:
+                common_utils.set_random_seed(cfg.random_seed)
         zsd = ZeroShotDetector(dataset, sequence_name, 
                                cfg=cfg, logger=logger,
                                cluster_model=cluster_model,
