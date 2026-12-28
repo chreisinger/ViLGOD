@@ -1,5 +1,6 @@
 import torch
 import numpy as np
+from numba import njit
 
 from scipy import spatial
 from scipy.optimize import linear_sum_assignment
@@ -51,7 +52,25 @@ def assign_detections_hungarian(detections, boxes, det_overlap_threshold=None, m
     return matched_indices, mask, overlap
 
 
-def assign_detections_greedy(detections, boxes, det_overlap_threshold=None, max_distance=None, **kwargs):
+@njit(cache=True)
+def _greedy_pairs(order, n_detections, n_tracks):
+    used_d = np.zeros(n_detections, np.bool_)
+    used_t = np.zeros(n_tracks, np.bool_)
+    pairs = np.empty((min(n_detections, n_tracks), 2), np.int64)
+    count = 0
+    for index in order:
+        d, t = index // n_tracks, index % n_tracks
+        if not used_d[d] and not used_t[t]:
+            used_d[d] = used_t[t] = True
+            pairs[count, 0], pairs[count, 1] = d, t
+            count += 1
+            if count == len(pairs):
+                break
+    return pairs[:count]
+
+
+def assign_detections_greedy(detections, boxes, det_overlap_threshold=None, max_distance=None,
+                             candidate_radius=None, **kwargs):
     """ Greedy implementation adapted from
         https://github.com/eddyhkchiu/mahalanobis_3d_multi_object_tracking
     """
@@ -62,34 +81,21 @@ def assign_detections_greedy(detections, boxes, det_overlap_threshold=None, max_
     if len(detections) == 0 or len(boxes) == 0:
         return np.array([]), np.array([]), np.array([])
 
-    matched_indices = []
-
-    cost_matrix = spatial.distance.cdist(detections[:, 0:2], boxes[:, 0:2], 'euclidean')
-    # cost_matrix[cost_matrix > max_distance] = 1e7
-
-    num_detections, num_tracks = cost_matrix.shape
-    distance_1d = cost_matrix.reshape(-1)
-    index_1d = np.argsort(distance_1d)
-    index_2d = np.stack([index_1d // num_tracks, index_1d % num_tracks], axis=1)
-    detection_id_matches_to_tracking_id = [-1] * num_detections
-    tracking_id_matches_to_detection_id = [-1] * num_tracks
-    for sort_i in range(index_2d.shape[0]):
-        detection_id = int(index_2d[sort_i][0])
-        tracking_id = int(index_2d[sort_i][1])
-        if tracking_id_matches_to_detection_id[tracking_id] == -1 and \
-                detection_id_matches_to_tracking_id[detection_id] == -1:
-            tracking_id_matches_to_detection_id[tracking_id] = detection_id
-            detection_id_matches_to_tracking_id[detection_id] = tracking_id
-            matched_indices.append([detection_id, tracking_id])
-
-    overlap = np.ones(len(detections)) * (max_distance + 1)
-    mask = np.ones(len(detections), dtype=np.bool_)
-    
-    if len(matched_indices) > 0:
-        matched_indices = np.array(matched_indices)
-        overlap[matched_indices[..., 0]] = cost_matrix[matched_indices[..., 0], matched_indices[..., 1]]
-        mask = overlap < max_distance
+    cost = spatial.distance.cdist(detections[:, :2], boxes[:, :2])
+    flat = cost.ravel()
+    if candidate_radius is None:
+        order = np.argsort(flat)
     else:
-        matched_indices = np.empty((0, 2))
+        # Keep every shorter edge, even if a later check rejects the match.
+        candidates = np.flatnonzero(flat <= candidate_radius)
+        order = candidates[np.argsort(flat[candidates])]
+        distances = flat[order]
+        # Sorting a subset can change the original quicksort order of ties.
+        if np.any(distances[1:] == distances[:-1]):
+            order = np.argsort(flat)
 
-    return matched_indices, mask, overlap
+    pairs = _greedy_pairs(order, *cost.shape)
+    overlap = np.full(len(detections), max_distance + 1, dtype=float)
+    d, t = pairs.T
+    overlap[d] = cost[d, t]
+    return pairs, overlap < max_distance, overlap

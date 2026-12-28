@@ -21,6 +21,14 @@ from src.utils.mv_utils import RealisticProjection
 from src.vilgod.lidar_frame import LidarFrame
 from src.vilgod.tracker import Tracker
 
+
+def _static_samples(track):
+    # Propagation uses only the ten densest measured observations, in this order.
+    measured = [d for d in track.detections if not d.track_prediction]
+    order = np.argsort([len(d.cluster_points) for d in measured])[::-1][:10]
+    return [measured[i] for i in order]
+
+
 class ZeroShotDetector():
     def __init__(self, dataset, name, cfg, logger, cluster_model,
                  clip_model):
@@ -60,10 +68,14 @@ class ZeroShotDetector():
         
         # Active task list-ordered execution
         available_tasks = [task.name for task in self.cfg.pipeline]
-        for task_name in self.cfg.pipeline_active:
+        for i, task_name in enumerate(self.cfg.pipeline_active):
             if task_name in available_tasks:
                 task_idx = available_tasks.index(task_name)
-                getattr(self, task_name)(**self.cfg.pipeline[task_idx]['args'])
+                args = self.cfg.pipeline[task_idx]['args']
+                if task_name == 'fit_bounding_boxes_simple':
+                    following = self.cfg.pipeline_active[i + 1:i + 2]
+                    args = dict(args, for_propagation=following == ['propagate_labels'])
+                getattr(self, task_name)(**args)
             else:
                 self.logger.warn(f'{task_name} NOT FOUND!!!')
         self.logger.info(f"Finished processing sequence: {self.name}")
@@ -419,7 +431,7 @@ class ZeroShotDetector():
                 self.progress_bar.update(1)
             self.sync_lidar_frames()
 
-    def fit_bounding_boxes_simple(self, method, **kwargs):
+    def fit_bounding_boxes_simple(self, method, for_propagation=False, **kwargs):
         box_fitted = False
         force = kwargs.get('force', False)
         if not force:
@@ -437,6 +449,7 @@ class ZeroShotDetector():
         
         if not box_fitted:
             self.reset_progress_bar('Fit bounding boxes')
+            partial_fit = False
             valid_only = kwargs.get('valid_only', False)
             fg_only = kwargs.get('fg_only', False)
             classification_key = kwargs.get('classification_key', None)
@@ -471,7 +484,11 @@ class ZeroShotDetector():
                     
                     # static boxes -> simple fit
                     if not possibly_moving:
-                        for detection in track.detections:
+                        samples = track.detections
+                        if for_propagation and track.static and len(samples) > 10:
+                            samples = _static_samples(track)
+                            partial_fit = True
+                        for detection in samples:
                             cluster_points = detection.cluster_points
                             
                             corners, rz, area = getattr(pointcloud_utils, method['name'])(cluster_points[:, :2], **method['args'])
@@ -495,7 +512,7 @@ class ZeroShotDetector():
                             
                             for p_idx, points in enumerate(cluster_points):
                                 if points.shape[0] > 0:
-                                    centers_xy.append(np.median(points[..., :2], axis=0))
+                                    centers_xy.append(track.detections[p_idx].cluster_mass_center[:2])
                                     center_indices.append(p_idx)
                             centers_xy = np.array(centers_xy)
 
@@ -576,8 +593,15 @@ class ZeroShotDetector():
                         # fit bounding box to each cluster base on direction vector
                         for c_idx, direction in enumerate(motion_vectors):
                             angle = np.arctan2(direction[1], direction[0])
+                            # A gap can repeat both the previous cluster and its direction.
+                            if (track.detections[c_idx].track_prediction and boxes
+                                    and angle == boxes[-1][-1]
+                                    and np.array_equal(cluster_points[c_idx], cluster_points[c_idx - 1])):
+                                boxes.append(boxes[-1])
+                                corner_list.append(corner_list[-1])
+                                continue
                             rot_mat = R.from_euler('z', angle, degrees=False).as_matrix()
-                            center =  np.median(cluster_points[c_idx][..., :3], axis=0)
+                            center = track.detections[c_idx].cluster_mass_center[:3]
                             # project points into center and align with x axis
                             pts = cluster_points[c_idx][..., :3] - center
                             projection = np.dot(pts, rot_mat)
@@ -682,8 +706,10 @@ class ZeroShotDetector():
                                 box = np.array([c[0], c[1], cluster_points[:, 2].min() + height / 2, l, w, height + 0.3, rz])
                                 d.update_bounding_box(box)
                                     
-            self.sync_lidar_frames()
-            
+            # Never overwrite the last complete checkpoint with a subset of boxes.
+            if not partial_fit:
+                self.sync_lidar_frames()
+
     def propagate_labels(self, **kwargs):
         self.reset_progress_bar('Propagate labels')
         min_length = kwargs.get('min_length', 5)
@@ -743,17 +769,9 @@ class ZeroShotDetector():
             
             # correct static box and filter too large boxes
             if track.static:
-                boxes = []
-                n_points = []
-                k = 10
-                for d_idx, d in enumerate(track.detections):
-                    if d.track_prediction:
-                        continue
-                    boxes.append(d.bounding_box)
-                    n_points.append(len(d.cluster_points))
-                    
-                if len(boxes) > 0:
-                    boxes = np.array(boxes)[np.argsort(n_points)[::-1][:k]]
+                samples = _static_samples(track)
+                if samples:
+                    boxes = np.array([d.bounding_box for d in samples])
                     max_bins, angles = pointcloud_utils.bin_angles(boxes[..., 6])
                     
                     median_box = np.median(boxes, axis=0)

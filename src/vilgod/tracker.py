@@ -30,51 +30,52 @@ class Tracker():
         return [track for track in self.tracks if track.valid]
     
     def next(self, detection_list: 'list[Detection]', frame_index: int):      
-        # predict track states
-        for track in self.tracks_active:
+        active = self.tracks_active
+        for track in active:
             track.predict()
-            
-        tracks = np.array([track.current_prediction for track in self.tracks_active])
-        if self.mode == 'bounding_box':
-            detections = np.array([detection.bounding_box for detection in detection_list])
-        elif self.mode == 'cluster_center':
-            detections = np.array([detection.cluster_mass_center for detection in detection_list])
-        
-        weights = None
-        matches_d_t, mask_d_t, distance = self.assignment_fn(detections, tracks, weights=weights, **self.cfg.assignment)
-        matches_d_t_all = matches_d_t.copy()
-        
-        # update tracks
-        if len(matches_d_t) > 0:
-            det_idx_d_t = matches_d_t[:, 0]
-            matches_d_t = matches_d_t[mask_d_t[det_idx_d_t]]
-            
-        claimed = set(matches_d_t[:, 0].astype(int)) if len(matches_d_t) else set()
-        for t_idx, track in enumerate(self.tracks_active):
-            if len(matches_d_t) > 0 and t_idx in matches_d_t[:, 1]:
-                track.update(detection_list[matches_d_t[matches_d_t[:, 1] == t_idx, 0][0]], frame_index)
-            elif len(matches_d_t_all) > 0 and t_idx in matches_d_t_all[:, 1]:
-                p1 = detection_list[matches_d_t_all[matches_d_t_all[:, 1] == t_idx, 0][0]].cluster_points
-                p2 = track.detections[-1].cluster_points
-                c1 = detection_list[matches_d_t_all[matches_d_t_all[:, 1] == t_idx, 0][0]].cluster_mass_center
-                c2 = track.detections[-1].cluster_mass_center
 
-                if (min(len(p1), len(p2)) / max(len(p1), len(p2))) > 0.7 and np.linalg.norm(c1 - c2) < 5:
-                    idx = int(matches_d_t_all[matches_d_t_all[:, 1] == t_idx, 0][0])
-                    claimed.add(idx)
-                    track.update(detection_list[idx], frame_index)
-                else:
-                    self._miss(track, frame_index)
+        assigned = np.full(len(active), -1, dtype=int)
+        claimed = np.zeros(len(detection_list), dtype=bool)
+        if active and len(detection_list):
+            previous = [track.detections[-1] for track in active]
+            last = np.array([d.cluster_mass_center for d in previous])
+            centers = np.array([d.cluster_mass_center for d in detection_list])
+            tracks = np.array([track.current_prediction for track in active])
+            detections = centers
+            radius = None
+            if self.mode == 'bounding_box':
+                detections = np.array([d.bounding_box for d in detection_list])
+            elif self.assignment_fn is tracking_utils.assign_detections_greedy:
+                # The 5 m fallback is relative to the last cluster, not the forecast.
+                shift = np.linalg.norm(last[:, :2].astype(float) - tracks[:, :2], axis=1)
+                radius = max(self.cfg.assignment.max_distance, 5.0001 + shift.max())
+
+            pairs, mask, _ = self.assignment_fn(detections, tracks, candidate_radius=radius,
+                                                **self.cfg.assignment)
+            d, t = pairs.T
+            a = np.array([len(det.cluster_points) for det in detection_list])[d]
+            b = np.array([len(det.cluster_points) for det in previous])[t]
+            similar = np.minimum(a, b) / np.maximum(a, b) > 0.7
+            delta = centers[d] - last[t]
+            distance = np.linalg.norm(delta, axis=1)
+            # Match the scalar norm's rounding at the strict fallback boundary.
+            for k in np.flatnonzero(np.abs(distance - 5) < 1e-4):
+                distance[k] = np.linalg.norm(delta[k])
+            accepted = mask[d] | (similar & (distance < 5))
+            assigned[t[accepted]] = d[accepted]
+            claimed[d[accepted]] = True
+
+        for track, idx in zip(active, assigned):
+            if idx >= 0:
+                track.update(detection_list[idx], frame_index)
             else:
                 self._miss(track, frame_index)
 
-        # init new tracks for unmatched detections
-        for d_idx, detection in enumerate(detection_list):
-            if d_idx not in claimed:
-                track = Track(self.next_track_id(), self.mode)
-                track.init(detection, frame_index)
-                self.tracks.append(track)
-    
+        for idx in np.flatnonzero(~claimed):
+            track = Track(self.next_track_id(), self.mode)
+            track.init(detection_list[idx], frame_index)
+            self.tracks.append(track)
+
     def _miss(self, track, frame_index):
         if track.n_missed >= self.cfg.max_missed:
             track.finalize()

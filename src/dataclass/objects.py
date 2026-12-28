@@ -83,6 +83,7 @@ class Detection:
     def __post_init__(self):
         self.cluster_center = self.cluster_points.mean(axis=0)
         self._cluster_mass_center = np.median(self.cluster_points, axis=0)
+        self._center_points = self.cluster_points
 
     @property
     def serialize(self):
@@ -119,8 +120,11 @@ class Detection:
     
     @property
     def cluster_mass_center(self):
-        self._cluster_mass_center = np.median(self.cluster_points, axis=0)
-        return self._cluster_mass_center
+        # Merging or reassigning a cluster replaces its point array.
+        if self._center_points is not self.cluster_points:
+            self._cluster_mass_center = np.median(self.cluster_points, axis=0)
+            self._center_points = self.cluster_points
+        return self._cluster_mass_center.copy()
 
     @property
     def is_valid(self):
