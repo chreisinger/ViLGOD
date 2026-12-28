@@ -58,11 +58,6 @@ class ZeroShotDetector():
         self.detection_3d_result_list = []
         self.cls_key = None
     
-    def __del__(self):
-        del self.detection_model
-        del self.clip_model
-        del self.projection_model
-            
     def process(self):
         self.logger.info(f"Processing sequence: {self.name}")
         

@@ -32,19 +32,26 @@ def main(cfg : DictConfig) -> None:
         common_utils.set_random_seed(cfg.random_seed)
         
     # dataset
-    dataset = instantiate(cfg.dataset_class, logger=logger, training=True,
+    mode = cfg.get('parallel_mode')
+    training = not mode or cfg.split == 'train'
+    dataset = instantiate(cfg.dataset_class, logger=logger, training=training,
                           start_sequence=cfg.start_sequence, end_sequence=cfg.end_sequence)
     # adjust dataset
-    if cfg.split != 'train':
+    if not mode and cfg.split != 'train':
         dataset.set_split(cfg.split)
     dataset.training = False
+    if mode and dataset.split != cfg.split:
+        raise ValueError(f'Expected split {cfg.split}, got {dataset.split}')
+    if mode and (dataset.start_sequence, dataset.end_sequence) != (cfg.start_sequence, cfg.end_sequence):
+        raise ValueError(f'Requested range exceeds the {len(dataset.sequence_mapping)} available sequences')
+
     # clustering model
     cluster_model = None
-    if 'spatial_clustering' in cfg.pipeline_active or 'spatio_temporal_clustering' in cfg.pipeline_active:
+    if mode != 'evaluate' and {'spatial_clustering', 'spatio_temporal_clustering'}.intersection(cfg.pipeline_active):
         cluster_model = cluster_utils.init(cfg.preprocessor.clustering.model)
     # clip model
     clip_model = None
-    if 'classification' in cfg.pipeline_active:
+    if mode != 'evaluate' and 'classification' in cfg.pipeline_active:
         clip_model = ClipWrapper(cfg.preprocessor.clip, cfg.paths.clip_model, device='cuda')
     
     result_path = Path(cfg.paths.results) / cfg.results_folder / '_'.join(cfg.pipeline_active) 
@@ -70,30 +77,36 @@ def main(cfg : DictConfig) -> None:
                 result_data = pickle.load(f)
 
     # main loop
-    for sequence_name in dataset.next_sequence():
+    for index, sequence_name in enumerate(dataset.next_sequence(), cfg.start_sequence or 0):
         if result_data is not None:
             continue
         
         result_file = result_path / f'{sequence_name}.pkl'
         indices_file = result_path / f'{sequence_name}_indices.pkl'
         
-        if cfg.use_cached_results and 'evaluate_sequence' in cfg.pipeline_active:                  
-            if result_file.exists():
-                with result_file.open('rb') as f:
-                    detection_results.extend(pickle.load(f))
-                with indices_file.open('rb') as f:
-                    indices.extend(pickle.load(f))
-            
-            if result_file.exists():
-                continue
+        use_cache = cfg.use_cached_results and 'evaluate_sequence' in cfg.pipeline_active
+        if mode == 'evaluate' or (use_cache and result_file.exists()):
+            with result_file.open('rb') as f:
+                rows = pickle.load(f)
+            with indices_file.open('rb') as f:
+                frame_indices = pickle.load(f)
+            if mode == 'evaluate' and (frame_indices != dataset.sequence_indices or len(rows) != len(frame_indices)):
+                raise ValueError(f'Incomplete or misaligned predictions for {sequence_name}')
+            detection_results.extend(rows)
+            indices.extend(frame_indices)
+            continue
 
+        if mode == 'infer' and cfg.random_seed:
+            # Keep each sequence's seed independent of worker count.
+            common_utils.set_random_seed(cfg.random_seed + index)
         zsd = ZeroShotDetector(dataset, sequence_name, 
                                cfg=cfg, logger=logger,
                                cluster_model=cluster_model,
                                clip_model=clip_model)
         zsd.process()
-        detection_results.extend(zsd.detection_3d_result_list)
-        indices.extend(zsd.dataset.sequence_indices)
+        if mode != 'infer':
+            detection_results.extend(zsd.detection_3d_result_list)
+            indices.extend(zsd.dataset.sequence_indices)
         
         if 'evaluate_sequence' in cfg.pipeline_active:    
             # save detection results    

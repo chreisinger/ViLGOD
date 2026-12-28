@@ -16,6 +16,7 @@
 
 ## 🚩News
 
+`[2026-12-28]:` Added [parallel inference](#parallel-inference) with per-worker CPU and GPU assignments.<br>
 `[2026-12-28]:` 3.01× CPU speedup from tracking through prediction output on 595 frames. Predictions were identical on all 202 Waymo validation sequences.<br>
 `[2026-12-28]:` Fixed issues in tracking and bounding box fitting. See the [Waymo validation results](#waymo-validation).<br>
 `[2024-11-20]:` Code released.<br>
@@ -39,8 +40,8 @@ Zero-shot AP (%) on all 202 validation sequences at Level 2 and IoU 0.4 in a 100
 - [x] Add installation details.
 - [x] Add visual code run config for zero-shot detection.
 - [ ] Update arXiv paper.
-- [ ] Add additional run & evaluation instructions.
-- [ ] Upate run scripts for multi-CPU/GPU inference.
+- [x] Add additional run & evaluation instructions.
+- [x] Add run scripts for multi-CPU/GPU inference.
 
 ## 🚀 Quick Start
 ### Tested environment
@@ -87,6 +88,7 @@ pip install numpy==1.21.5 \
 ```bash
 pip install hdbscan \
             hydra-core \
+            colorlog \
             ftfy \
             regex \
             pyransac3d \
@@ -155,6 +157,26 @@ For the Argoverse 2 dataset:
 cd tools
 python preprocess_data.py preprocessor=argoverse
 ```
+
+### Parallel inference
+
+On Linux, run from `tools/` with one `--worker GPU:CPUS` per process. Use disjoint logical CPU IDs from `lscpu -e`. GPU indices refer to devices visible through `CUDA_VISIBLE_DEVICES`.
+
+```bash
+# Split Waymo validation across two GPUs and evaluate the combined predictions
+python run_parallel.py --worker 0:0-3 --worker 1:4-7 \
+    --end 202 --output ../outputs/waymo-val --evaluate
+
+# Share one GPU between two workers
+python run_parallel.py --worker 0:0,1 --worker 0:2,3 \
+    --start 0 --end 10 --output ../outputs/waymo-sample
+```
+
+Workers split the range `[--start, --end)` into whole sequences. Defaults are `--dataset waymo --split val --start 0`. Use `--split train` for training data. Preview assignments with `--dry-run`.
+
+Choose a new output directory for each run. It contains `predictions/`, `cache/` and worker logs. With `--evaluate`, the first GPU evaluates the full range once all workers succeed. See `evaluation.log` for the Waymo metrics.
+
+For `--dataset argoverse`, the prepared Argoverse 2 metadata must include frame poses (`pose`) and object track IDs (`annos.obj_ids`). ViLGOD uses the same Waymo evaluation protocol for both datasets.
 
 ## 📖 Citation
 

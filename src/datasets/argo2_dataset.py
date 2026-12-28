@@ -39,7 +39,7 @@ class Argo2Dataset(Argo2DatasetBase):
 
     @property
     def sequence_infos(self):
-        return [self.infos[idx] for idx in self._sequence_indices]
+        return [self.argo2_infos[idx] for idx in self._sequence_indices]
     
     def next_sequence(self):
         for name in self.sequence_names:
@@ -56,9 +56,9 @@ class Argo2Dataset(Argo2DatasetBase):
 
     def create_sequence_mapping(self, start=0, end=999):
         sequence_mapping = {}
-        for iidx in range(len(self.infos)):
-            sequence_name = self.infos[iidx]['uuid'].split('/')[0]
-            sample_idx = self.infos[iidx]['sample_idx']
+        for iidx in range(len(self.argo2_infos)):
+            sequence_name = self.argo2_infos[iidx]['uuid'].split('/')[0]
+            sample_idx = self.argo2_infos[iidx]['sample_idx']
             spilit_id, seq_id, frame_id = sample_idx[0], sample_idx[1:4], sample_idx[4:7]
             if sequence_name not in sequence_mapping:
                 sequence_mapping[sequence_name] = {'start': iidx, 'length': 1, 'indices': [int(frame_id)]}
@@ -204,7 +204,7 @@ class Argo2Dataset(Argo2DatasetBase):
                 for i in range(len(track['indices']) - 1):
                     pose = self.sequence_infos[track['indices'][i+1]]['pose']
                     box = track['gt_boxes'][i+1].copy()
-                    box[:7] = common_utils.apply_transform(np.array([box[:7]]), np.linalg.inv(ref_pose) @ pose, box=True)
+                    box[:7] = pointcloud_utils.apply_transform(box[None, :7], np.linalg.inv(ref_pose) @ pose, box=True)[0]
                     tracks[key]['gt_boxes_ref'].append(box)
                     if np.linalg.norm(ref_box[:3] - box[:3]) > threshold:
                         tracks[key]['moving'] = True
@@ -215,7 +215,7 @@ class Argo2Dataset(Argo2DatasetBase):
         return tracks, n_moving_objects
     
     def evaluation(self, det_annos, class_names, **kwargs):
-        if 'annos' not in self.infos[0].keys():
+        if 'annos' not in self.argo2_infos[0].keys():
             return 'No ground-truth boxes for evaluation', {}
 
         def waymo_eval(eval_det_annos, eval_gt_annos):
@@ -334,7 +334,7 @@ class Argo2Dataset(Argo2DatasetBase):
             indices = indices if len(indices) > 0 else self.index_mapping
             if len(indices) == 0:
                 indices = np.arange(len(self.argo2_infos))
-            eval_gt_annos = [deepcopy(self.infos[idx]['annos']) for idx in indices]
+            eval_gt_annos = [deepcopy(self.argo2_infos[idx]['annos']) for idx in indices]
             
         if kwargs.get('class_agnostic', False):
             for anno in eval_gt_annos:
