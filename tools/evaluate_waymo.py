@@ -5,7 +5,7 @@ import pickle
 from pathlib import Path
 
 CLASSES = ['Vehicle', 'Pedestrian', 'Cyclist']
-# Published BEV and 3D AP (%). Only the release columns are computed here.
+# Published BEV and 3D AP (%). The other columns are computed from predictions.
 PAPER = {'Vehicle': (49.0, 44.8), 'Pedestrian': (16.8, 14.1),
          'Cyclist': (7.6, 7.4), 'Overall': (36.3, 32.3)}
 
@@ -65,8 +65,8 @@ def evaluate(dataset, rows):
     return results
 
 
-def table(results):
-    lines = ['| Class | Paper BEV AP | Release BEV AP | Paper 3D AP | Release 3D AP |',
+def table(results, method='Release'):
+    lines = [f'| Class | Paper BEV AP | {method} BEV AP | Paper 3D AP | {method} 3D AP |',
              '|---|---:|---:|---:|---:|']
     for name, (paper_bev, paper_3d) in PAPER.items():
         bev, ap3d = results[name]
@@ -91,7 +91,11 @@ def main():
     dataset = WaymoDataset(cfg, CLASSES, training=False, root_path=args.data_root, logger=logging.getLogger(__name__))
     rows = load_predictions(args.predictions, dataset)
     print(f'Evaluating {len(rows):,} frames at Level 2, IoU 0.4')
-    report = table(evaluate(dataset, rows))
+    methods = {'ViLGOD++' if path.parent.name.endswith('_vilgod_plus_plus') else 'Release'
+               for path in args.predictions.rglob('*_indices.pkl')}
+    if len(methods) != 1:
+        raise ValueError('Select one run. Found both release and ViLGOD++ predictions.')
+    report = table(evaluate(dataset, rows), methods.pop())
     print(report)
     if args.output:
         args.output.write_text(report)

@@ -31,6 +31,7 @@ dataset_class:
 split: train
 
 random_seed: 666
+vilgod_plus_plus: false
 
 # eval existing results
 results_folder: vilgod_seq_spatial_2_2nd_run

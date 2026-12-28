@@ -16,6 +16,7 @@
 
 ## 🚩News
 
+`[2026-12-28]:` Added optional [ViLGOD++](#vilgod-plus-plus) refinement for Waymo. The release pipeline remains the default.<br>
 `[2026-12-28]:` Added [Waymo table reproduction](#reproduce-the-waymo-table) from saved predictions.<br>
 `[2026-12-28]:` Added [parallel inference](#parallel-inference) with per-worker CPU and GPU assignments.<br>
 `[2026-12-28]:` 3.01× CPU speedup from tracking through prediction output on 595 frames. Predictions were identical on all 202 Waymo validation sequences.<br>
@@ -198,6 +199,33 @@ Adjust the CPU IDs and GPU index for your machine. Add more `--worker` arguments
 The evaluator reads each sequence's `.pkl` and `_indices.pkl` files from one run and checks all 39,987 frames against the validation split. Use `--data-root` for a different Waymo directory. It computes the **Release** columns and includes the published **Paper** values for reference.
 
 The table uses ViLGOD’s bundled Waymo evaluator at Level 2 with IoU **0.4** for all three classes. It includes every frame. All box corners must lie within ±50 m longitudinally and ±20 m laterally. BEV uses a common height and elevation. The evaluator computes overall AP in a separate class-agnostic pass over the full split.
+
+<a id="vilgod-plus-plus"></a>
+### ViLGOD++ (optional)
+
+Add `--vilgod++` to `run_parallel.py` or `preprocess_data.py` for Waymo. ViLGOD++ ranks boxes by geometry and track support, propagates sizes from the three best moving observations and refines boxes using local ground and LiDAR visibility. It also fills short gaps, recovers missed detections, splits merged clusters and smooths moving trajectories.
+
+The method uses past and future frames. These refinements were selected on the Waymo validation split. AP (%) uses the [same protocol](#reproduce-the-waymo-table) as the release.
+
+| Class | ViLGOD++ BEV AP | ViLGOD++ 3D AP |
+|---|---:|---:|
+| Vehicle | 56.56 | 53.35 |
+| Pedestrian | 35.29 | 32.73 |
+| Cyclist | 20.44 | 20.24 |
+| **Overall** | **49.14** | **46.01** |
+
+ViLGOD++ also needs the Waymo v2.0.1 `lidar_calibration` component for the same sequences. From `tools/`, with authorized Waymo access, run
+
+```bash
+pip install pyarrow
+mkdir -p ../data/waymo/lidar_calibration
+gcloud storage cp 'gs://waymo_open_dataset_v_2_0_1/validation/lidar_calibration/*.parquet' ../data/waymo/lidar_calibration/
+
+python run_parallel.py --vilgod++ --worker 0:0-3 --end 202 --seed-per-pair \
+    --output ../outputs/waymo-plus
+python evaluate_waymo.py --predictions ../outputs/waymo-plus/predictions \
+    --output ../outputs/waymo-plus/table.md
+```
 
 ## 📖 Citation
 

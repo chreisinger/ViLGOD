@@ -36,8 +36,12 @@ def main():
                         help='Reproduce the release sampling by restarting the seed every two sequences')
     parser.add_argument('--output', type=Path, required=True, help='New directory for this run')
     parser.add_argument('--evaluate', action='store_true', help='Evaluate all predictions together on the first GPU')
+    parser.add_argument('--vilgod++', dest='vilgod_plus_plus', action='store_true',
+                        help='Enable ViLGOD++ refinement for Waymo')
     parser.add_argument('--dry-run', action='store_true', help='Show assignments without starting inference')
     args = parser.parse_args()
+    if args.vilgod_plus_plus and args.dataset != 'waymo':
+        parser.error('--vilgod++ requires Waymo TOP LiDAR calibration.')
     count = len(args.worker)
     unit = 2 if args.seed_per_pair else 1
     if args.start % unit or args.end % unit:
@@ -89,6 +93,8 @@ def main():
                'paths.results=' + json.dumps(str(output)),
                'paths.sequence_data=' + json.dumps(str(output / 'cache')),
                'hydra.run.dir=' + json.dumps(str(output / name))]
+        if args.vilgod_plus_plus:
+            cmd.append('vilgod_plus_plus=true')
         log = output / (name + '.log')
         with log.open('w') as stream:
             jobs[log] = subprocess.Popen(cmd, cwd=Path(__file__).resolve().parent, env=env,

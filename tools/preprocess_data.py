@@ -1,4 +1,5 @@
 import os
+import sys
 import hydra
 import gc
 import torch
@@ -33,6 +34,13 @@ def main(cfg : DictConfig) -> None:
         
     # dataset
     mode = cfg.get('parallel_mode')
+    if cfg.vilgod_plus_plus:
+        if cfg.preprocessor.name != 'waymo' or not cfg.dataset.DISABLE_NLZ_FLAG_ON_POINTS:
+            raise ValueError('ViLGOD++ requires Waymo with unfiltered TOP LiDAR returns')
+        if not {'track_clusters', 'propagate_labels', 'evaluate_sequence'}.issubset(cfg.pipeline_active):
+            raise ValueError('ViLGOD++ requires the complete detection pipeline')
+        if not mode:
+            cfg.paths.sequence_data += '_vilgod_plus_plus'
     training = not mode or cfg.split == 'train'
     dataset = instantiate(cfg.dataset_class, logger=logger, training=training,
                           start_sequence=cfg.start_sequence, end_sequence=cfg.end_sequence)
@@ -55,6 +63,8 @@ def main(cfg : DictConfig) -> None:
         clip_model = ClipWrapper(cfg.preprocessor.clip, cfg.paths.clip_model, device='cuda')
     
     result_path = Path(cfg.paths.results) / cfg.results_folder / '_'.join(cfg.pipeline_active) 
+    if cfg.vilgod_plus_plus:
+        result_path = result_path.with_name(result_path.name + '_vilgod_plus_plus')
     common_utils.check_and_create_dir(result_path)
     
     # log pipeline
@@ -146,4 +156,6 @@ def main(cfg : DictConfig) -> None:
         logger.info('_' * 100)
 
 if __name__ == "__main__":
+    if '--vilgod++' in sys.argv:
+        sys.argv[sys.argv.index('--vilgod++')] = 'vilgod_plus_plus=true'
     main()

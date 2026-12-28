@@ -61,6 +61,10 @@ class ZeroShotDetector():
     def process(self):
         self.logger.info(f"Processing sequence: {self.name}")
         
+        if self.cfg.get('vilgod_plus_plus', False):
+            from .plus.refinement import load_calibration, refine
+            calibration = load_calibration(Path(self.cfg.paths.root), self.dataset.sequence_infos[0])
+
         # Active task list-ordered execution
         available_tasks = [task.name for task in self.cfg.pipeline]
         for i, task_name in enumerate(self.cfg.pipeline_active):
@@ -73,6 +77,9 @@ class ZeroShotDetector():
                 getattr(self, task_name)(**args)
             else:
                 self.logger.warn(f'{task_name} NOT FOUND!!!')
+        if self.cfg.get('vilgod_plus_plus', False):
+            self.logger.info("Refining predictions with ViLGOD++")
+            self.detection_3d_result_list = refine(self, calibration)
         self.logger.info(f"Finished processing sequence: {self.name}")
             
     def init_lidar_frames(self):
