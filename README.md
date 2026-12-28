@@ -16,6 +16,7 @@
 
 ## 🚩News
 
+`[2026-12-28]:` 3.01× CPU speedup from tracking through prediction output on 595 frames. Predictions were identical on all 202 Waymo validation sequences.<br>
 `[2026-12-28]:` Fixed issues in tracking and bounding box fitting. See the [Waymo validation results](#waymo-validation).<br>
 `[2024-11-20]:` Code released.<br>
 `[2024-09-10]:` ViLGOD has been accepted for BMVC 2024 as an oral presentation. See you in Glasgow!<br>
