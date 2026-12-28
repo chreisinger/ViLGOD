@@ -535,14 +535,15 @@ class ZeroShotDetector():
                                     for i in range(c_idx + 1, c_idx_far):
                                         vector_next = np.array([centers_xy[i, 0] - centers[0], 
                                                                 centers_xy[i, 1] - centers[1]])
-                                        if angle_between_vectors(vector_far, vector_next) < 60 and np.linalg.norm(vector_next) > 0.3:
-                                            vectors.append(vector_next * (0.95 ** (i + 1)))
-                                            mean_vector_norm += (0.9 ** (i + 1))
+                                        if np.linalg.norm(vector_next) > 0.3 and angle_between_vectors(vector_far, vector_next) < 60:
+                                            weight = 0.95 ** (i - c_idx - 1)
+                                            vectors.append(vector_next * weight)
+                                            mean_vector_norm += weight
                                     
                                     # mean all similar vectors
                                     if len(vectors) > 0:
                                         motion_vectors_valid = True
-                                        mean_vector = np.mean(vectors, axis=0) / mean_vector_norm
+                                        mean_vector = np.sum(vectors, axis=0) / mean_vector_norm
                                         if len(motion_vectors) > 0:
                                             # if directions already exist, interpolate between last direction and current direction
                                             mean_vector = mean_vector * 0.5 + motion_vectors[-1] * 0.5

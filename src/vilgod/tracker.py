@@ -49,6 +49,7 @@ class Tracker():
             det_idx_d_t = matches_d_t[:, 0]
             matches_d_t = matches_d_t[mask_d_t[det_idx_d_t]]
             
+        claimed = set(matches_d_t[:, 0].astype(int)) if len(matches_d_t) else set()
         for t_idx, track in enumerate(self.tracks_active):
             if len(matches_d_t) > 0 and t_idx in matches_d_t[:, 1]:
                 track.update(detection_list[matches_d_t[matches_d_t[:, 1] == t_idx, 0][0]], frame_index)
@@ -59,22 +60,27 @@ class Tracker():
                 c2 = track.detections[-1].cluster_mass_center
 
                 if (min(len(p1), len(p2)) / max(len(p1), len(p2))) > 0.7 and np.linalg.norm(c1 - c2) < 5:
-                    track.update(detection_list[matches_d_t_all[matches_d_t_all[:, 1] == t_idx, 0][0]], frame_index)
+                    idx = int(matches_d_t_all[matches_d_t_all[:, 1] == t_idx, 0][0])
+                    claimed.add(idx)
+                    track.update(detection_list[idx], frame_index)
                 else:
-                    track.update(None, frame_index)
+                    self._miss(track, frame_index)
             else:
-                if track.n_missed >= self.cfg.max_missed:
-                    track.finalize(self.cfg)
-                else:
-                    track.update(None, frame_index)
+                self._miss(track, frame_index)
 
         # init new tracks for unmatched detections
         for d_idx, detection in enumerate(detection_list):
-            if len(matches_d_t) == 0 or d_idx not in matches_d_t[:, 0]:
+            if d_idx not in claimed:
                 track = Track(self.next_track_id(), self.mode)
                 track.init(detection, frame_index)
                 self.tracks.append(track)
     
+    def _miss(self, track, frame_index):
+        if track.n_missed >= self.cfg.max_missed:
+            track.finalize()
+        else:
+            track.update(None, frame_index)
+
     def finish(self):
         for track in self.tracks_active:
             track.finalize(self.cfg)
