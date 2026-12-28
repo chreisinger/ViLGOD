@@ -326,8 +326,7 @@ def minimum_bounding_rectangle(points):
         return corners, rz, 0
 
     # calculate edge angles
-    edges = np.zeros((len(hull_points)-1, 2))
-    edges = hull_points[1:] - hull_points[:-1]
+    edges = np.roll(hull_points, -1, axis=0) - hull_points
 
     angles = np.zeros((len(edges)))
     angles = np.arctan2(edges[:, 1], edges[:, 0])
@@ -543,11 +542,11 @@ def bin_angles(angles, n_bins=45):
     
     # Count the angles in each bin after normalization
     for angle in angles:
-        # Normalize the angle to the range [0, pi/2]
-        normalized_angle = angle % (2 * np.pi)  # Wrap the angle within [0, 2*pi)
-        if normalized_angle > np.pi:
-            # Further normalization if angle is beyond pi/2
-            normalized_angle %= (np.pi)
+        if not np.isfinite(angle):
+            raise ValueError("Nonfinite heading")
+        normalized_angle = float(angle) % np.pi
+        if normalized_angle >= np.pi:
+            normalized_angle = 0.0
         
         # Find which bin the normalized angle falls into
         bin_index = np.digitize(normalized_angle, bin_edges, right=False) - 1

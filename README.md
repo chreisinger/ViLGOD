@@ -16,9 +16,21 @@
 
 ## 🚩News
 
+`[2026-12-28]:` Fixed issues in tracking and bounding box fitting. See the [Waymo validation results](#waymo-validation).<br>
 `[2024-11-20]:` Code released.<br>
 `[2024-09-10]:` ViLGOD has been accepted for BMVC 2024 as an oral presentation. See you in Glasgow!<br>
 `[2024-08-07]:` ViLGOD [arXiv](https://arxiv.org/abs/2408.03790) paper released.<br>
+
+## Waymo validation
+
+Zero-shot AP (%) on all 202 validation sequences at Level 2 and IoU 0.4 in a 100 × 40 m region. Overall AP pools all three classes into one category.
+
+| Class | Paper BEV AP | Release BEV AP | Paper 3D AP | Release 3D AP |
+|---|---:|---:|---:|---:|
+| Vehicle | 49.0 | 51.55 | 44.8 | 47.14 |
+| Pedestrian | 16.8 | 16.44 | 14.1 | 13.76 |
+| Cyclist | 7.6 | 8.73 | 7.4 | 8.46 |
+| **Overall** | **36.3** | **37.42** | **32.3** | **33.20** |
 
 ## 📝 TODO List
 
